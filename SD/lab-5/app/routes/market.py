@@ -92,7 +92,7 @@ TRENDING_EXAMPLES = {
                  "quote": {"price": "96.42", "currency": "USD", "changePct": "6.31", "providerTime": "2026-11-10T14:45:30Z", "freshness": "fresh"}},
                 {"symbol": "NVDA", "name": "NVIDIA Corporation", "exchange": "NASDAQ", "active": True, "quote": QUOTE_NVDA},
             ],
-            "nextCursor": "eyJrIjoiMS45NHxOVkRBIiwiZiI6InRyZW5kaW5nfEFMTCJ9",
+            "nextCursor": "eyJwb3MiOiIxLjk0fE5WREEiLCJmIjoidHJlbmRpbmd8QUxMIn0",
         },
     },
     "gol": {
@@ -110,7 +110,7 @@ STOCK_LIST_EXAMPLES = {
                 {"symbol": "AMZN", "name": "Amazon.com, Inc.", "exchange": "NASDAQ", "active": True,
                  "quote": {"price": "201.75", "currency": "USD", "changePct": "-0.44", "providerTime": "2026-11-10T14:45:30Z", "freshness": "fresh"}},
             ],
-            "nextCursor": "eyJrIjoiQU1aTiIsImYiOiJOQVNEQVF8MTUwfDI1MCJ9",
+            "nextCursor": "eyJwb3MiOiJBTVpOIiwiZiI6Ik5BU0RBUXwxNTB8MjUwIn0",
         },
     },
     "cautare": {

@@ -318,7 +318,7 @@ Authorization: Bearer <token>
     { "symbol": "NVDA", "name": "NVIDIA Corporation", "exchange": "NASDAQ", "active": true,
       "quote": { "price": "188.35", "currency": "USD", "changePct": "1.94", "providerTime": "2026-11-10T14:46:00Z", "freshness": "fresh" } }
   ],
-  "nextCursor": "eyJrIjoiMS45NHxOVkRBIiwiZiI6InRyZW5kaW5nfEFMTCJ9"
+  "nextCursor": "eyJwb3MiOiIxLjk0fE5WREEiLCJmIjoidHJlbmRpbmd8QUxMIn0"
 }
 ```
 
@@ -347,11 +347,11 @@ Prețurile se schimbă între pagini, deci un Stock își poate schimba locul î
     { "symbol": "AMZN", "name": "Amazon.com, Inc.", "exchange": "NASDAQ", "active": true,
       "quote": { "price": "201.75", "currency": "USD", "changePct": "-0.44", "providerTime": "2026-11-10T14:45:30Z", "freshness": "fresh" } }
   ],
-  "nextCursor": "eyJrIjoiQU1aTiIsImYiOiJOQVNEQVF8MTUwfDI1MCJ9"
+  "nextCursor": "eyJwb3MiOiJBTVpOIiwiZiI6Ik5BU0RBUXwxNTB8MjUwIn0"
 }
 ```
 
-Pagina următoare se cere cu aceleași filtre: `GET /v1/stocks?exchange=NASDAQ&minPrice=150&maxPrice=250&limit=2&cursor=eyJrIjoiQU1aTiIs…`.
+Pagina următoare se cere cu aceleași filtre: `GET /v1/stocks?exchange=NASDAQ&minPrice=150&maxPrice=250&limit=2&cursor=eyJwb3MiOiJBTVpOIiwi…`.
 
 **Căutare cu un preț indisponibil:** `GET /v1/stocks?q=micro`
 
