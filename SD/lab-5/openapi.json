@@ -1,0 +1,2631 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Personal Investment Dashboard API",
+    "description": "\nAPI-ul Dashboard-ului pentru date de piață întârziate și un Watchlist privat.\n\n* Toate operațiile cer un token Bearer. Proprietarul Watchlist-ului este `sub` din token.\n* Sumele sunt șiruri zecimale cu monedă (`USD`). Un preț lipsă este `null`, niciodată `0`.\n* `freshness` se calculează din `providerTime`: `fresh` ≤ 15 minute, `delayed` > 15 minute,\n  `unavailable` fără preț acceptat.\n* Erorile au o singură structură: `{\"error\": {\"code\", \"message\"}}`.\n* `429` și `503` includ `Retry-After`; clientul așteaptă înainte să reîncerce.\n* Operațiile sunt **neimplementate** (răspund `501 not_implemented`): laboratorul definește contractul.\n",
+    "version": "1.0.0"
+  },
+  "servers": [
+    {
+      "url": "https://api.dashboard.example",
+      "description": "Producție (exemplu)"
+    },
+    {
+      "url": "http://localhost:8000",
+      "description": "Dezvoltare locală"
+    }
+  ],
+  "paths": {
+    "/v1/market/overview": {
+      "get": {
+        "tags": [
+          "Market"
+        ],
+        "summary": "Overview: rezumatul public al pieței",
+        "description": "Stocks reprezentative pentru bursa aleasă. Cache public L1 5 s / Redis\nstale-while-revalidate 30-120 s (Lab 4). Fiecare element își păstrează\nactualitatea calculată din propriul providerTime.",
+        "operationId": "getMarketOverview",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "exchange",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/OverviewExchange",
+              "description": "Bursa; implicit ALL",
+              "default": "ALL"
+            },
+            "description": "Bursa; implicit ALL"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MarketOverview"
+                },
+                "examples": {
+                  "actual": {
+                    "summary": "Rezumat actual",
+                    "value": {
+                      "exchange": "ALL",
+                      "items": [
+                        {
+                          "symbol": "AAPL",
+                          "name": "Apple Inc.",
+                          "quote": {
+                            "price": "227.48",
+                            "currency": "USD",
+                            "changePct": "0.58",
+                            "providerTime": "2026-11-10T14:46:00Z",
+                            "freshness": "fresh"
+                          }
+                        },
+                        {
+                          "symbol": "MSFT",
+                          "name": "Microsoft Corporation",
+                          "quote": {
+                            "price": "512.10",
+                            "currency": "USD",
+                            "changePct": "-0.21",
+                            "providerTime": "2026-11-10T14:45:30Z",
+                            "freshness": "fresh"
+                          }
+                        },
+                        {
+                          "symbol": "NVDA",
+                          "name": "NVIDIA Corporation",
+                          "quote": {
+                            "price": "188.35",
+                            "currency": "USD",
+                            "changePct": "1.94",
+                            "providerTime": "2026-11-10T14:46:00Z",
+                            "freshness": "fresh"
+                          }
+                        }
+                      ],
+                      "oldestProviderTime": "2026-11-10T14:45:30Z",
+                      "snapshotAt": "2026-11-10T15:00:05Z",
+                      "refreshing": false
+                    }
+                  },
+                  "seActualizeaza": {
+                    "summary": "Copie învechită permisă (30-120 s), se actualizează în fundal",
+                    "value": {
+                      "exchange": "ALL",
+                      "items": [
+                        {
+                          "symbol": "AAPL",
+                          "name": "Apple Inc.",
+                          "quote": {
+                            "price": "227.48",
+                            "currency": "USD",
+                            "changePct": "0.58",
+                            "providerTime": "2026-11-10T14:46:00Z",
+                            "freshness": "fresh"
+                          }
+                        }
+                      ],
+                      "oldestProviderTime": "2026-11-10T14:46:00Z",
+                      "snapshotAt": "2026-11-10T14:59:10Z",
+                      "refreshing": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Date de intrare invalide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "bursaInvalida": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_exchange",
+                        "message": "exchange must be ALL, NASDAQ, or NYSE"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autentificare absentă sau invalidă",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "authentication_required",
+                    "message": "Sign in to use the Dashboard"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limita de frecvență depășită",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many requests; retry after the Retry-After delay"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serverul nu poate finaliza operația acum",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "indisponibil": {
+                    "value": {
+                      "error": {
+                        "code": "overview_unavailable",
+                        "message": "Overview is temporarily unavailable"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stocks/trending": {
+      "get": {
+        "tags": [
+          "Stocks"
+        ],
+        "summary": "Acțiuni în tendințe",
+        "description": "Ordonare: |changePct| descrescător, apoi symbol crescător. Include numai\nStocks active cu preț acceptat în sesiunea curentă sau cea mai recentă și cu\npreviousClose. Prețurile vechi rămân în listă cu freshness=delayed.",
+        "operationId": "listTrendingStocks",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "exchange",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Exchange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Opțional; lipsă = ambele burse",
+              "title": "Exchange"
+            },
+            "description": "Opțional; lipsă = ambele burse"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "description": "Implicit 10, maxim 50",
+              "default": 10,
+              "title": "Limit"
+            },
+            "description": "Implicit 10, maxim 50"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "nextCursor din răspunsul anterior; valid numai cu aceleași filtre",
+              "title": "Cursor"
+            },
+            "description": "nextCursor din răspunsul anterior; valid numai cu aceleași filtre"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockList"
+                },
+                "examples": {
+                  "tendinte": {
+                    "summary": "Primele 3, după |changePct| descrescător",
+                    "value": {
+                      "stocks": [
+                        {
+                          "symbol": "SMCI",
+                          "name": "Super Micro Computer, Inc.",
+                          "exchange": "NASDAQ",
+                          "active": true,
+                          "quote": {
+                            "price": "41.20",
+                            "currency": "USD",
+                            "changePct": "-8.75",
+                            "providerTime": "2026-11-10T14:46:00Z",
+                            "freshness": "fresh"
+                          }
+                        },
+                        {
+                          "symbol": "PLTR",
+                          "name": "Palantir Technologies Inc.",
+                          "exchange": "NASDAQ",
+                          "active": true,
+                          "quote": {
+                            "price": "96.42",
+                            "currency": "USD",
+                            "changePct": "6.31",
+                            "providerTime": "2026-11-10T14:45:30Z",
+                            "freshness": "fresh"
+                          }
+                        },
+                        {
+                          "symbol": "NVDA",
+                          "name": "NVIDIA Corporation",
+                          "exchange": "NASDAQ",
+                          "active": true,
+                          "quote": {
+                            "price": "188.35",
+                            "currency": "USD",
+                            "changePct": "1.94",
+                            "providerTime": "2026-11-10T14:46:00Z",
+                            "freshness": "fresh"
+                          }
+                        }
+                      ],
+                      "nextCursor": "eyJrIjoiMS45NHxOVkRBIiwiZiI6InRyZW5kaW5nfEFMTCJ9"
+                    }
+                  },
+                  "gol": {
+                    "summary": "Nicio sesiune cu prețuri și închidere anterioară (de exemplu, după o recuperare)",
+                    "value": {
+                      "stocks": [],
+                      "nextCursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Date de intrare invalide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "limitaInvalida": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_limit",
+                        "message": "limit must be between 1 and 50"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autentificare absentă sau invalidă",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "authentication_required",
+                    "message": "Sign in to use the Dashboard"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limita de frecvență depășită",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many requests; retry after the Retry-After delay"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serverul nu poate finaliza operația acum",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "service_unavailable",
+                    "message": "Market data is temporarily unavailable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stocks": {
+      "get": {
+        "tags": [
+          "Stocks"
+        ],
+        "summary": "Filtrează și caută Stocks după nume sau simbol",
+        "description": "Filtrele se aplică înainte de limită. Ordonare: symbol crescător (stabilă).\nnextCursor este legat de filtre; un cursor folosit cu alte filtre returnează 400.",
+        "operationId": "listStocks",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 50
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Prefix de simbol sau fragment din nume, fără diferență între majuscule și minuscule",
+              "title": "Q"
+            },
+            "description": "Prefix de simbol sau fragment din nume, fără diferență între majuscule și minuscule"
+          },
+          {
+            "name": "exchange",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/Exchange"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Filtru după bursă",
+              "title": "Exchange"
+            },
+            "description": "Filtru după bursă"
+          },
+          {
+            "name": "active",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "description": "Implicit true; false listează Stocks delistate păstrate în istoric",
+              "default": true,
+              "title": "Active"
+            },
+            "description": "Implicit true; false listează Stocks delistate păstrate în istoric"
+          },
+          {
+            "name": "minPrice",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d+(\\.\\d{1,4})?$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Preț minim inclusiv, USD; exclude Stocks fără preț",
+              "title": "Minprice"
+            },
+            "description": "Preț minim inclusiv, USD; exclude Stocks fără preț"
+          },
+          {
+            "name": "maxPrice",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d+(\\.\\d{1,4})?$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Preț maxim inclusiv, USD",
+              "title": "Maxprice"
+            },
+            "description": "Preț maxim inclusiv, USD"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Dimensiunea paginii: implicit 20, maxim 100",
+              "default": 20,
+              "title": "Limit"
+            },
+            "description": "Dimensiunea paginii: implicit 20, maxim 100"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "nextCursor din răspunsul anterior; valid numai cu aceleași filtre",
+              "title": "Cursor"
+            },
+            "description": "nextCursor din răspunsul anterior; valid numai cu aceleași filtre"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockList"
+                },
+                "examples": {
+                  "filtrat": {
+                    "summary": "exchange=NASDAQ&minPrice=150&maxPrice=250&limit=2 (prima pagină)",
+                    "value": {
+                      "stocks": [
+                        {
+                          "symbol": "AAPL",
+                          "name": "Apple Inc.",
+                          "exchange": "NASDAQ",
+                          "active": true,
+                          "quote": {
+                            "price": "227.48",
+                            "currency": "USD",
+                            "changePct": "0.58",
+                            "providerTime": "2026-11-10T14:46:00Z",
+                            "freshness": "fresh"
+                          }
+                        },
+                        {
+                          "symbol": "AMZN",
+                          "name": "Amazon.com, Inc.",
+                          "exchange": "NASDAQ",
+                          "active": true,
+                          "quote": {
+                            "price": "201.75",
+                            "currency": "USD",
+                            "changePct": "-0.44",
+                            "providerTime": "2026-11-10T14:45:30Z",
+                            "freshness": "fresh"
+                          }
+                        }
+                      ],
+                      "nextCursor": "eyJrIjoiQU1aTiIsImYiOiJOQVNEQVF8MTUwfDI1MCJ9"
+                    }
+                  },
+                  "cautare": {
+                    "summary": "q=micro (nume sau simbol)",
+                    "value": {
+                      "stocks": [
+                        {
+                          "symbol": "MSFT",
+                          "name": "Microsoft Corporation",
+                          "exchange": "NASDAQ",
+                          "active": true,
+                          "quote": {
+                            "price": "512.10",
+                            "currency": "USD",
+                            "changePct": "-0.21",
+                            "providerTime": "2026-11-10T14:45:30Z",
+                            "freshness": "fresh"
+                          }
+                        },
+                        {
+                          "symbol": "MU",
+                          "name": "Micron Technology, Inc.",
+                          "exchange": "NASDAQ",
+                          "active": true,
+                          "quote": {
+                            "price": null,
+                            "currency": "USD",
+                            "changePct": null,
+                            "providerTime": null,
+                            "freshness": "unavailable"
+                          }
+                        }
+                      ],
+                      "nextCursor": null
+                    }
+                  },
+                  "gol": {
+                    "summary": "q=zzzz: filtru valid fără rezultate",
+                    "value": {
+                      "stocks": [],
+                      "nextCursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Date de intrare invalide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "intervalPret": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_price_range",
+                        "message": "minPrice must be less than or equal to maxPrice"
+                      }
+                    }
+                  },
+                  "cursorAltFiltru": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_cursor",
+                        "message": "cursor does not match the current filters"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autentificare absentă sau invalidă",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "authentication_required",
+                    "message": "Sign in to use the Dashboard"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limita de frecvență depășită",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many requests; retry after the Retry-After delay"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serverul nu poate finaliza operația acum",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "service_unavailable",
+                    "message": "Market data is temporarily unavailable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stocks/{symbol}": {
+      "get": {
+        "tags": [
+          "Stocks"
+        ],
+        "summary": "Detaliile unui Stock",
+        "description": "Date de referință. Un Stock delistat rămâne citibil cu active=false.",
+        "operationId": "getStock",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+              "description": "Simbolul bursier, cu majuscule (clientul normalizează)",
+              "examples": [
+                "AAPL"
+              ],
+              "title": "Symbol"
+            },
+            "description": "Simbolul bursier, cu majuscule (clientul normalizează)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockDetail"
+                },
+                "example": {
+                  "symbol": "AAPL",
+                  "name": "Apple Inc.",
+                  "exchange": "NASDAQ",
+                  "instrumentType": "COMMON_STOCK",
+                  "active": true,
+                  "currency": "USD",
+                  "referenceUpdatedAt": "2026-11-10T06:00:00Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Date de intrare invalide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "simbolInvalid": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_symbol",
+                        "message": "symbol must be 1-5 uppercase letters, optionally followed by .X or -X"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autentificare absentă sau invalidă",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "authentication_required",
+                    "message": "Sign in to use the Dashboard"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resursa nu există",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "stockNecunoscut": {
+                    "value": {
+                      "error": {
+                        "code": "stock_not_found",
+                        "message": "No supported Stock has this symbol"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limita de frecvență depășită",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many requests; retry after the Retry-After delay"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serverul nu poate finaliza operația acum",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "service_unavailable",
+                    "message": "Market data is temporarily unavailable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stocks/{symbol}/price": {
+      "get": {
+        "tags": [
+          "Stocks"
+        ],
+        "summary": "Ultimul preț acceptat",
+        "description": "Preț lipsă -> 200 cu price=null și freshness=unavailable.\nDefectarea stocării sau buget de rezervă epuizat -> 503 cu Retry-After (Lab 4).\nNu declanșează nicio cerere către Market Data Provider.",
+        "operationId": "getStockPrice",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+              "description": "Simbolul bursier, cu majuscule (clientul normalizează)",
+              "examples": [
+                "AAPL"
+              ],
+              "title": "Symbol"
+            },
+            "description": "Simbolul bursier, cu majuscule (clientul normalizează)"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StockPrice"
+                },
+                "examples": {
+                  "actual": {
+                    "summary": "În limita acceptată",
+                    "value": {
+                      "symbol": "AAPL",
+                      "price": "227.48",
+                      "currency": "USD",
+                      "previousClose": "226.16",
+                      "change": "1.32",
+                      "changePct": "0.58",
+                      "providerTime": "2026-11-10T14:46:00Z",
+                      "ageSeconds": 845,
+                      "freshness": "fresh"
+                    }
+                  },
+                  "intarziat": {
+                    "summary": "Vechime peste 15 minute: întârziat",
+                    "value": {
+                      "symbol": "AAPL",
+                      "price": "227.48",
+                      "currency": "USD",
+                      "previousClose": "226.16",
+                      "change": "1.32",
+                      "changePct": "0.58",
+                      "providerTime": "2026-11-10T14:46:00Z",
+                      "ageSeconds": 1520,
+                      "freshness": "delayed"
+                    }
+                  },
+                  "indisponibil": {
+                    "summary": "Stock suportat, dar fără preț acceptat (niciodată 0)",
+                    "value": {
+                      "symbol": "MU",
+                      "price": null,
+                      "currency": "USD",
+                      "previousClose": null,
+                      "change": null,
+                      "changePct": null,
+                      "providerTime": null,
+                      "ageSeconds": null,
+                      "freshness": "unavailable"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Date de intrare invalide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "simbolInvalid": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_symbol",
+                        "message": "symbol must be 1-5 uppercase letters, optionally followed by .X or -X"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autentificare absentă sau invalidă",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "authentication_required",
+                    "message": "Sign in to use the Dashboard"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resursa nu există",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "stockNecunoscut": {
+                    "value": {
+                      "error": {
+                        "code": "stock_not_found",
+                        "message": "No supported Stock has this symbol"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limita de frecvență depășită",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many requests; retry after the Retry-After delay"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serverul nu poate finaliza operația acum",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "pretTemporarIndisponibil": {
+                    "value": {
+                      "error": {
+                        "code": "price_unavailable",
+                        "message": "Price is temporarily unavailable, retry shortly"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/stocks/{symbol}/history": {
+      "get": {
+        "tags": [
+          "Stocks"
+        ],
+        "summary": "Istoricul zilnic al prețurilor",
+        "description": "O bară per zi de tranzacționare, ordonate descrescător după tradingDate.\nIntervalul maxim este de 366 de zile (păstrarea din Lab 2).",
+        "operationId": "getDailyHistory",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+              "description": "Simbolul bursier, cu majuscule (clientul normalizează)",
+              "examples": [
+                "AAPL"
+              ],
+              "title": "Symbol"
+            },
+            "description": "Simbolul bursier, cu majuscule (clientul normalizează)"
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Prima zi inclusiv; implicit to - 30 zile",
+              "title": "From"
+            },
+            "description": "Prima zi inclusiv; implicit to - 30 zile"
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Ultima zi inclusiv; implicit ziua curentă (ET)",
+              "title": "To"
+            },
+            "description": "Ultima zi inclusiv; implicit ziua curentă (ET)"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "description": "Dimensiunea paginii: implicit 20, maxim 100",
+              "default": 20,
+              "title": "Limit"
+            },
+            "description": "Dimensiunea paginii: implicit 20, maxim 100"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 512
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "nextCursor din răspunsul anterior; valid numai cu aceleași filtre",
+              "title": "Cursor"
+            },
+            "description": "nextCursor din răspunsul anterior; valid numai cu aceleași filtre"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyHistory"
+                },
+                "examples": {
+                  "pagina": {
+                    "summary": "from=2026-11-06&to=2026-11-10&limit=3",
+                    "value": {
+                      "symbol": "AAPL",
+                      "currency": "USD",
+                      "bars": [
+                        {
+                          "tradingDate": "2026-11-10",
+                          "open": "226.30",
+                          "high": "228.05",
+                          "low": "225.90",
+                          "close": "227.48",
+                          "complete": false
+                        },
+                        {
+                          "tradingDate": "2026-11-09",
+                          "open": "225.10",
+                          "high": "227.90",
+                          "low": "224.30",
+                          "close": "226.16",
+                          "complete": true
+                        },
+                        {
+                          "tradingDate": "2026-11-06",
+                          "open": "223.85",
+                          "high": "225.60",
+                          "low": "222.70",
+                          "close": "225.02",
+                          "complete": true
+                        }
+                      ],
+                      "nextCursor": null
+                    }
+                  },
+                  "gol": {
+                    "summary": "from=2026-11-07&to=2026-11-08: interval valid fără zile de tranzacționare (weekend)",
+                    "value": {
+                      "symbol": "AAPL",
+                      "currency": "USD",
+                      "bars": [],
+                      "nextCursor": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Date de intrare invalide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "intervalInvers": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_date_range",
+                        "message": "from must be on or before to"
+                      }
+                    }
+                  },
+                  "intervalPreaLung": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_date_range",
+                        "message": "the range must not exceed 366 days"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autentificare absentă sau invalidă",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "authentication_required",
+                    "message": "Sign in to use the Dashboard"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resursa nu există",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "stockNecunoscut": {
+                    "value": {
+                      "error": {
+                        "code": "stock_not_found",
+                        "message": "No supported Stock has this symbol"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limita de frecvență depășită",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many requests; retry after the Retry-After delay"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serverul nu poate finaliza operația acum",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "service_unavailable",
+                    "message": "Market data is temporarily unavailable"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/watchlist": {
+      "get": {
+        "tags": [
+          "Watchlist"
+        ],
+        "summary": "Citește Watchlist-ul meu",
+        "description": "Maxim 50 de elemente, deci lista nu este paginată.\nOrdonare: addedAt descrescător, apoi symbol. Cache-Control: no-store.",
+        "operationId": "getWatchlist",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Watchlist"
+                },
+                "examples": {
+                  "cuElemente": {
+                    "summary": "Watchlist cu un Stock",
+                    "value": {
+                      "itemCount": 1,
+                      "maxItems": 50,
+                      "items": [
+                        {
+                          "symbol": "AAPL",
+                          "name": "Apple Inc.",
+                          "exchange": "NASDAQ",
+                          "active": true,
+                          "addedAt": "2026-11-10T15:02:11Z",
+                          "quote": {
+                            "price": "227.48",
+                            "currency": "USD",
+                            "changePct": "0.58",
+                            "providerTime": "2026-11-10T14:46:00Z",
+                            "freshness": "fresh"
+                          }
+                        }
+                      ],
+                      "updatedAt": "2026-11-10T15:02:11Z"
+                    }
+                  },
+                  "gol": {
+                    "summary": "Utilizator nou: listă goală, tot 200",
+                    "value": {
+                      "itemCount": 0,
+                      "maxItems": 50,
+                      "items": [],
+                      "updatedAt": null
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autentificare absentă sau invalidă",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "authentication_required",
+                    "message": "Sign in to use the Dashboard"
+                  }
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limita de frecvență depășită",
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many requests; retry after the Retry-After delay"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serverul nu poate finaliza operația acum",
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                },
+                "example": {
+                  "error": {
+                    "code": "service_unavailable",
+                    "message": "Market data is temporarily unavailable"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
+      }
+    },
+    "/v1/watchlist/items/{symbol}": {
+      "put": {
+        "tags": [
+          "Watchlist"
+        ],
+        "summary": "Adaugă un Stock în Watchlist-ul meu",
+        "description": "Idempotent: repetarea cererii nu creează dubluri (200 a doua oară).\nFără corp de cerere: serverul stabilește addedAt și proprietarul.",
+        "operationId": "addWatchlistItem",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+              "description": "Simbolul bursier",
+              "examples": [
+                "AAPL"
+              ],
+              "title": "Symbol"
+            },
+            "description": "Simbolul bursier"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Stock adăugat; succes raportat numai după confirmarea scrierii",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistItem"
+                },
+                "example": {
+                  "symbol": "AAPL",
+                  "name": "Apple Inc.",
+                  "exchange": "NASDAQ",
+                  "active": true,
+                  "addedAt": "2026-11-10T15:02:11Z",
+                  "quote": {
+                    "price": "227.48",
+                    "currency": "USD",
+                    "changePct": "0.58",
+                    "providerTime": "2026-11-10T14:46:00Z",
+                    "freshness": "fresh"
+                  }
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Stock-ul era deja în listă; nimic nu s-a schimbat",
+            "content": {
+              "application/json": {
+                "example": {
+                  "symbol": "AAPL",
+                  "name": "Apple Inc.",
+                  "exchange": "NASDAQ",
+                  "active": true,
+                  "addedAt": "2026-11-10T15:02:11Z",
+                  "quote": {
+                    "price": "227.48",
+                    "currency": "USD",
+                    "changePct": "0.58",
+                    "providerTime": "2026-11-10T14:46:00Z",
+                    "freshness": "fresh"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/WatchlistItem"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Date de intrare invalide",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "simbolInvalid": {
+                    "value": {
+                      "error": {
+                        "code": "invalid_symbol",
+                        "message": "symbol must be 1-5 uppercase letters, optionally followed by .X or -X"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autentificare absentă sau invalidă",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "authentication_required",
+                    "message": "Sign in to use the Dashboard"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resursa nu există",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "stockNecunoscut": {
+                    "value": {
+                      "error": {
+                        "code": "stock_not_found",
+                        "message": "No supported Stock has this symbol"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict cu starea curentă",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "stockInactiv": {
+                    "value": {
+                      "error": {
+                        "code": "stock_not_active",
+                        "message": "Only active Stocks can be added to a Watchlist"
+                      }
+                    }
+                  },
+                  "listaPlina": {
+                    "value": {
+                      "error": {
+                        "code": "watchlist_full",
+                        "message": "A Watchlist can contain at most 50 Stocks"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limita de frecvență depășită",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many requests; retry after the Retry-After delay"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serverul nu poate finaliza operația acum",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "neconfirmat": {
+                    "value": {
+                      "error": {
+                        "code": "change_not_confirmed",
+                        "message": "The change could not be confirmed; repeating it is safe"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Watchlist"
+        ],
+        "summary": "Elimină un Stock din Watchlist-ul meu",
+        "description": "Idempotent. Permis și pentru Stocks delistate, ca lista să poată fi curățată.",
+        "operationId": "removeWatchlistItem",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "symbol",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+              "description": "Simbolul bursier",
+              "examples": [
+                "AAPL"
+              ],
+              "title": "Symbol"
+            },
+            "description": "Simbolul bursier"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Stock-ul nu mai este în listă (inclusiv dacă nu era deloc)"
+          },
+          "400": {
+            "description": "Date de intrare invalide",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "invalid_request",
+                    "message": "Request validation failed"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Autentificare absentă sau invalidă",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "authentication_required",
+                    "message": "Sign in to use the Dashboard"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Limita de frecvență depășită",
+            "content": {
+              "application/json": {
+                "example": {
+                  "error": {
+                    "code": "rate_limited",
+                    "message": "Too many requests; retry after the Retry-After delay"
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Serverul nu poate finaliza operația acum",
+            "content": {
+              "application/json": {
+                "examples": {
+                  "neconfirmat": {
+                    "value": {
+                      "error": {
+                        "code": "change_not_confirmed",
+                        "message": "The change could not be confirmed; repeating it is safe"
+                      }
+                    }
+                  }
+                },
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "headers": {
+              "Retry-After": {
+                "description": "Secunde de așteptat înainte de o nouă încercare",
+                "schema": {
+                  "type": "integer",
+                  "example": 2
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "DailyBar": {
+        "properties": {
+          "tradingDate": {
+            "type": "string",
+            "format": "date",
+            "title": "Tradingdate",
+            "examples": [
+              "2026-11-09"
+            ]
+          },
+          "open": {
+            "type": "string",
+            "pattern": "^-?\\d+\\.\\d{2,4}$",
+            "title": "Open",
+            "examples": [
+              "225.10"
+            ]
+          },
+          "high": {
+            "type": "string",
+            "pattern": "^-?\\d+\\.\\d{2,4}$",
+            "title": "High",
+            "examples": [
+              "227.90"
+            ]
+          },
+          "low": {
+            "type": "string",
+            "pattern": "^-?\\d+\\.\\d{2,4}$",
+            "title": "Low",
+            "examples": [
+              "224.30"
+            ]
+          },
+          "close": {
+            "type": "string",
+            "pattern": "^-?\\d+\\.\\d{2,4}$",
+            "title": "Close",
+            "examples": [
+              "226.16"
+            ]
+          },
+          "complete": {
+            "type": "boolean",
+            "title": "Complete",
+            "description": "true după închiderea sesiunii; false pentru ziua în curs (close = ultimul preț acceptat)",
+            "examples": [
+              true
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "tradingDate",
+          "open",
+          "high",
+          "low",
+          "close",
+          "complete"
+        ],
+        "title": "DailyBar"
+      },
+      "DailyHistory": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+            "title": "Symbol",
+            "examples": [
+              "AAPL"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "examples": [
+              "USD"
+            ]
+          },
+          "bars": {
+            "items": {
+              "$ref": "#/components/schemas/DailyBar"
+            },
+            "type": "array",
+            "title": "Bars",
+            "description": "Ordonate descrescător după tradingDate"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor",
+            "examples": [
+              null
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "currency",
+          "bars",
+          "nextCursor"
+        ],
+        "title": "DailyHistory"
+      },
+      "ErrorBody": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "description": "Cod stabil, interpretat de program",
+            "examples": [
+              "invalid_symbol"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "description": "Explicație pentru om",
+            "examples": [
+              "symbol must be 1-5 uppercase letters, optionally followed by .X or -X"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "title": "ErrorBody"
+      },
+      "ErrorResponse": {
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        },
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "title": "ErrorResponse",
+        "description": "Singura structură JSON pentru erori, la toate endpoint-urile."
+      },
+      "Exchange": {
+        "type": "string",
+        "enum": [
+          "NASDAQ",
+          "NYSE"
+        ],
+        "title": "Exchange"
+      },
+      "Freshness": {
+        "type": "string",
+        "enum": [
+          "fresh",
+          "delayed",
+          "unavailable"
+        ],
+        "title": "Freshness",
+        "description": "Derivat din provider_time (regula din Lab 2):\nfresh: vechime <= 15 minute; delayed: vechime > 15 minute;\nunavailable: nu există un preț acceptat."
+      },
+      "MarketOverview": {
+        "properties": {
+          "exchange": {
+            "$ref": "#/components/schemas/OverviewExchange",
+            "examples": [
+              "ALL"
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Stocks reprezentative, în ordinea configurată"
+          },
+          "oldestProviderTime": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldestprovidertime",
+            "description": "Derivat: cel mai vechi providerTime dintre elemente",
+            "examples": [
+              "2026-11-10T14:45:30Z"
+            ]
+          },
+          "snapshotAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Snapshotat",
+            "description": "Momentul construirii rezumatului (cached_at din Lab 4); nu este momentul furnizorului",
+            "examples": [
+              "2026-11-10T15:00:05Z"
+            ]
+          },
+          "refreshing": {
+            "type": "boolean",
+            "title": "Refreshing",
+            "description": "true când rezumatul are 30-120 s și se actualizează în fundal (stale-while-revalidate, Lab 4)",
+            "examples": [
+              false
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "exchange",
+          "items",
+          "oldestProviderTime",
+          "snapshotAt",
+          "refreshing"
+        ],
+        "title": "MarketOverview"
+      },
+      "OverviewExchange": {
+        "type": "string",
+        "enum": [
+          "ALL",
+          "NASDAQ",
+          "NYSE"
+        ],
+        "title": "OverviewExchange"
+      },
+      "OverviewItem": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+            "title": "Symbol",
+            "examples": [
+              "AAPL"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Apple Inc."
+            ]
+          },
+          "quote": {
+            "$ref": "#/components/schemas/PriceQuote"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "quote"
+        ],
+        "title": "OverviewItem"
+      },
+      "PriceQuote": {
+        "properties": {
+          "price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+\\.\\d{2,4}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price",
+            "description": "Ultimul preț acceptat; null când lipsește (niciodată 0)",
+            "examples": [
+              "227.48"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "examples": [
+              "USD"
+            ]
+          },
+          "changePct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changepct",
+            "description": "Derivat: (price - previousClose) / previousClose * 100; null fără previousClose",
+            "examples": [
+              "0.58"
+            ]
+          },
+          "providerTime": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Providertime",
+            "description": "Momentul observației la furnizor; baza regulii de actualitate",
+            "examples": [
+              "2026-11-10T14:46:00Z"
+            ]
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness",
+            "description": "Derivat din providerTime",
+            "examples": [
+              "fresh"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "price",
+          "currency",
+          "changePct",
+          "providerTime",
+          "freshness"
+        ],
+        "title": "PriceQuote",
+        "description": "Ultimul preț acceptat, cu actualitatea calculată de server."
+      },
+      "StockDetail": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+            "title": "Symbol",
+            "examples": [
+              "AAPL"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Apple Inc."
+            ]
+          },
+          "exchange": {
+            "$ref": "#/components/schemas/Exchange",
+            "examples": [
+              "NASDAQ"
+            ]
+          },
+          "instrumentType": {
+            "type": "string",
+            "title": "Instrumenttype",
+            "description": "În prima versiune doar COMMON_STOCK",
+            "examples": [
+              "COMMON_STOCK"
+            ]
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "examples": [
+              true
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "examples": [
+              "USD"
+            ]
+          },
+          "referenceUpdatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Referenceupdatedat",
+            "description": "Ultima actualizare a datelor de referință (zilnic)",
+            "examples": [
+              "2026-11-10T06:00:00Z"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "exchange",
+          "instrumentType",
+          "active",
+          "currency",
+          "referenceUpdatedAt"
+        ],
+        "title": "StockDetail",
+        "description": "Date de referință pentru ecranul de detalii. Prețul are endpoint propriu."
+      },
+      "StockList": {
+        "properties": {
+          "stocks": {
+            "items": {
+              "$ref": "#/components/schemas/StockSummary"
+            },
+            "type": "array",
+            "title": "Stocks"
+          },
+          "nextCursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Nextcursor",
+            "description": "Token opac pentru pagina următoare, sau null când nu mai există rezultate",
+            "examples": [
+              null
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "stocks",
+          "nextCursor"
+        ],
+        "title": "StockList"
+      },
+      "StockPrice": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+            "title": "Symbol",
+            "examples": [
+              "AAPL"
+            ]
+          },
+          "price": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+\\.\\d{2,4}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Price",
+            "description": "Ultimul preț acceptat; null când lipsește (niciodată 0)",
+            "examples": [
+              "227.48"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "examples": [
+              "USD"
+            ]
+          },
+          "previousClose": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^-?\\d+\\.\\d{2,4}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previousclose",
+            "description": "Închiderea zilei de tranzacționare anterioare (din DailyBar); null dacă lipsește",
+            "examples": [
+              "226.16"
+            ]
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change",
+            "description": "Derivat: price - previousClose",
+            "examples": [
+              "1.32"
+            ]
+          },
+          "changePct": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Changepct",
+            "description": "Derivat: change / previousClose * 100, două zecimale",
+            "examples": [
+              "0.58"
+            ]
+          },
+          "providerTime": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Providertime",
+            "description": "Momentul observației la furnizor",
+            "examples": [
+              "2026-11-10T14:46:00Z"
+            ]
+          },
+          "ageSeconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ageseconds",
+            "description": "Derivat: acum - providerTime, în secunde; null fără preț",
+            "examples": [
+              845
+            ]
+          },
+          "freshness": {
+            "$ref": "#/components/schemas/Freshness",
+            "examples": [
+              "fresh"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "price",
+          "currency",
+          "previousClose",
+          "change",
+          "changePct",
+          "providerTime",
+          "ageSeconds",
+          "freshness"
+        ],
+        "title": "StockPrice",
+        "description": "Răspunsul GET /v1/stocks/{symbol}/price.",
+        "examples": [
+          {
+            "ageSeconds": 845,
+            "change": "1.32",
+            "changePct": "0.58",
+            "currency": "USD",
+            "freshness": "fresh",
+            "previousClose": "226.16",
+            "price": "227.48",
+            "providerTime": "2026-11-10T14:46:00Z",
+            "symbol": "AAPL"
+          }
+        ]
+      },
+      "StockSummary": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+            "title": "Symbol",
+            "examples": [
+              "AAPL"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Apple Inc."
+            ]
+          },
+          "exchange": {
+            "$ref": "#/components/schemas/Exchange",
+            "examples": [
+              "NASDAQ"
+            ]
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "description": "Listat activ; un Stock inactiv nu poate fi adăugat în Watchlist",
+            "examples": [
+              true
+            ]
+          },
+          "quote": {
+            "$ref": "#/components/schemas/PriceQuote"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "exchange",
+          "active",
+          "quote"
+        ],
+        "title": "StockSummary",
+        "description": "Element de listă pentru filtrare, căutare și tendințe."
+      },
+      "Watchlist": {
+        "properties": {
+          "itemCount": {
+            "type": "integer",
+            "maximum": 50.0,
+            "minimum": 0.0,
+            "title": "Itemcount",
+            "description": "Derivat: numărul elementelor",
+            "examples": [
+              1
+            ]
+          },
+          "maxItems": {
+            "type": "integer",
+            "title": "Maxitems",
+            "description": "Limita produsului",
+            "examples": [
+              50
+            ]
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/WatchlistItem"
+            },
+            "type": "array",
+            "title": "Items",
+            "description": "Ordonate descrescător după addedAt, apoi după symbol"
+          },
+          "updatedAt": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updatedat",
+            "description": "Ultima modificare confirmată; null dacă lista nu a fost încă modificată",
+            "examples": [
+              "2026-11-10T15:02:11Z"
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "itemCount",
+          "maxItems",
+          "items",
+          "updatedAt"
+        ],
+        "title": "Watchlist",
+        "description": "Watchlist-ul privat al Utilizatorului autentificat (unul per Utilizator)."
+      },
+      "WatchlistItem": {
+        "properties": {
+          "symbol": {
+            "type": "string",
+            "pattern": "^[A-Z]{1,5}([.-][A-Z]{1,2})?$",
+            "title": "Symbol",
+            "examples": [
+              "AAPL"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "title": "Name",
+            "examples": [
+              "Apple Inc."
+            ]
+          },
+          "exchange": {
+            "$ref": "#/components/schemas/Exchange",
+            "examples": [
+              "NASDAQ"
+            ]
+          },
+          "active": {
+            "type": "boolean",
+            "title": "Active",
+            "description": "false pentru un Stock delistat după adăugare; poate fi eliminat",
+            "examples": [
+              true
+            ]
+          },
+          "addedAt": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Addedat",
+            "examples": [
+              "2026-11-10T15:02:11Z"
+            ]
+          },
+          "quote": {
+            "$ref": "#/components/schemas/PriceQuote"
+          }
+        },
+        "type": "object",
+        "required": [
+          "symbol",
+          "name",
+          "exchange",
+          "active",
+          "addedAt",
+          "quote"
+        ],
+        "title": "WatchlistItem"
+      }
+    },
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "description": "Token de acces emis de serviciul de identitate. Claim-ul `sub` identifică Utilizatorul.",
+        "scheme": "bearer"
+      }
+    }
+  },
+  "tags": [
+    {
+      "name": "Market",
+      "description": "Rezumatul pieței"
+    },
+    {
+      "name": "Stocks",
+      "description": "Tendințe, filtrare, căutare, detalii, preț și istoric zilnic"
+    },
+    {
+      "name": "Watchlist",
+      "description": "Lista privată a Utilizatorului autentificat"
+    }
+  ]
+}
